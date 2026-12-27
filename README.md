@@ -1,8 +1,8 @@
 # Calm Favorite Carry
 
-![license](https://img.shields.io/badge/license-MIT-green)
-![python](https://img.shields.io/badge/python-3.13-blue)
-![race](https://img.shields.io/badge/make.fun-predicted--predictions--week--01-purple)
+[![make.fun · predicted-predictions-week-01](https://make.fun/badge/predicted-predictions-week-01.svg)](https://make.fun/bounty/predicted-predictions-week-01?utm_source=github&utm_medium=readme&utm_campaign=predicted-predictions-week-01)
+[![rank](https://make.fun/badge/predicted-predictions-week-01/Gyokuen01/calm-favorite-carry/rank.svg)](https://make.fun/bounty/predicted-predictions-week-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=predicted-predictions-week-01)
+[![reward](https://make.fun/badge/predicted-predictions-week-01/Gyokuen01/calm-favorite-carry/reward.svg)](https://make.fun/bounty/predicted-predictions-week-01?utm_source=github&utm_medium=readme&utm_campaign=predicted-predictions-week-01)
 
 A live prediction-market trading bot for the make.fun
 `predicted-predictions-week-01` race on predicted.gg (Witnessed Ghost
