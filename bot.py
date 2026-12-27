@@ -182,7 +182,12 @@ def cycle(state):
             qty = float(pos.get("qty") or pos.get("quantity") or 0)
             held_price = fav_price if pos.get("symbol") == fav_sym else 1.0 - fav_price
             deployed += qty * held_price
-            if held_price >= TAKE_PROFIT and fav_price < 0.9995:
+            avg_cost = float(pos.get("avg_cost") or 0)
+            # Only lock a carry that is actually in profit: a near-certainty
+            # bought above the take-profit line would otherwise be sold at
+            # once for the spread, churning fees for no risk reduction.
+            if (held_price >= TAKE_PROFIT and fav_price < 0.9995
+                    and held_price > avg_cost + 0.001):
                 place(state, pos["symbol"], "sell", qty)
                 state["closed"].append(pos["symbol"])
             elif held_price < STOP_PRICE:
@@ -198,7 +203,9 @@ def cycle(state):
             continue
         qty = round(notional / fav_price, 2)
         order = place(state, fav_sym, "buy", qty)
-        if float(order.get("filled_qty") or 0) > 0:
+        # Fills land asynchronously, so an accepted order already counts as
+        # bought; waiting for filled_qty would rebuy after a take-profit.
+        if order.get("status") in ("accepted", "filled", "partially_filled"):
             state["bought"][fav_sym] = {"price": fav_price, "qty": qty,
                                         "slug": slug}
             deployed += notional
