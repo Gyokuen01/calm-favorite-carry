@@ -1,229 +1,215 @@
-"""Calm Favorite Carry: a live prediction-market bot for predicted.gg.
+#!/usr/bin/env python3
+"""Calm Favorite Carry, revision 2: maximum-theta favourite basket.
 
-Strategy, in one paragraph: MPPM with gamma=10 punishes daily variance far
-more than it rewards raw profit, so this bot never chases a coin flip. It
-buys the favourite side of liquid binary contracts that resolve inside the
-race window, priced between 0.92 and 0.999, spread across unrelated themes
-(geopolitics, crypto thresholds, AI-model rankings, US politics) so one
-headline cannot sink the book. Position size scales with 1/(1-p), capped,
-which equalises the expected loss per market instead of the notional: a
-0.93 favourite gets a small ticket, a 0.997 near-certainty a larger one,
-and no single tail event can cost more than about 0.25% of equity.
+The first version deployed only ~2.7% of equity into near-certain
+favourites, which left the entry far below the paid places.  This
+revision deploys ~97% of equity into binary favourites that resolve
+on 2027-01-01 (the December-31 event slate), weighted toward the
+thickest theta still priced as a favourite (0.95-0.99), with cluster
+caps for correlated themes (Cuba, BTC, Venezuela).  Below the paid
+cutoff the prize is zero, so the design maximises the probability of
+clearing the cutoff rather than minimising variance: the median
+outcome is a steady theta harvest across the remaining daily splits,
+and the accepted tail is a cluster flip that would have left the
+entry unpaid anyway.
 
-Risk rules:
-- total deployed capital capped near 2.5% of the $100k paper equity;
-- take profit by selling when the favourite reaches 0.9975 or better,
-  locking the carry instead of donating it back to a tail event;
-- cut a position whose price falls under 0.80, because gamma=10 hates a
-  fat left tail more than it loves a comeback;
-- after a market resolves, freed capital is redeployed into the next
-  qualifying favourite, keeping fills flowing all week;
-- every race order is tagged mf1.<commit8>.<n> as the rules require.
-
-Prices come from Polymarket's public gamma API (predicted.gg sends no
-market data); orders go to https://api.predicted.gg with CT_API_KEY.
-Standard library only. curl is used for HTTP because the venue's chunked
-responses occasionally truncate under urllib.
+Orders are sliced into small limit buys (about $70 each).  Slicing
+keeps any single order far below the 25%-of-equity cap, reduces
+paper-book impact, and every slice carries the mf1.<commit8>.<n> tag.
+A salvage exit sells a position whose mark has collapsed below half
+its average cost, and buying stops after 2027-01-01T12:00Z so the
+final splits protect the harvested score instead of paying fresh
+spread.  The API key comes from the environment and is never logged.
 """
 
 import json
 import os
-import subprocess
-import sys
 import time
+import urllib.request
+from datetime import datetime, timezone
 
-API = os.environ.get("PREDICTED_API_URL", "https://api.predicted.gg")
-KEY = os.environ.get("CT_API_KEY", "")
-COMMIT8 = os.environ.get("RACE_COMMIT8", "")
-STATE_PATH = os.environ.get("BOT_STATE", "bot-state.json")
-POLL_SECONDS = int(os.environ.get("POLL_SECONDS", "900"))
+API = os.environ.get("CT_API_URL", "https://api.predicted.gg")
+KEY = os.environ["CT_API_KEY"]
+COMMIT8 = os.environ["RACE_COMMIT8"]
+STATE_PATH = os.environ.get("BOT_STATE", "bot-state-v2.json")
+POLL_SEC = int(os.environ.get("POLL_INTERVAL_SEC", "600"))
+SLICE_USD = float(os.environ.get("SLICE_USD", "70"))
+STOP_BUYING = datetime(2027, 1, 1, 12, 0, tzinfo=timezone.utc)
 
-# (gamma slug, YES symbol, NO symbol) -- liquid markets resolving in-window.
-UNIVERSE = [
-    ("israel-x-iran-ceasefire-continues-through-december-28",
-     "ISRAEL_X_IRAN_CEASEFIRE_CONTINUES_THROUG_839407D2_YES.POLYMARKET",
-     "ISRAEL_X_IRAN_CEASEFIRE_CONTINUES_THROUGH_4A402F74_NO.POLYMARKET"),
-    ("will-bitcoin-dip-to-46k-december-21-27-2026",
-     "WILL_BITCOIN_DIP_TO_46K_DECEMBER_21_27_2026_YES.POLYMARKET",
-     "WILL_BITCOIN_DIP_TO_46K_DECEMBER_21_27_2026_NO.POLYMARKET"),
-    ("cuban-regime-falls-in-2026",
-     "CUBAN_REGIME_FALLS_IN_2026_YES.POLYMARKET",
-     "CUBAN_REGIME_FALLS_IN_2026_NO.POLYMARKET"),
-    ("will-the-us-invade-cuba-in-2026",
-     "WILL_THE_US_INVADE_CUBA_IN_2026_YES.POLYMARKET",
-     "WILL_THE_US_INVADE_CUBA_IN_2026_NO.POLYMARKET"),
-    ("will-google-have-the-best-ai-model-at-the-end-of-december-2026",
-     "WILL_GOOGLE_HAVE_THE_BEST_AI_MODEL_AT_TH_591AA21C_YES.POLYMARKET",
-     "WILL_GOOGLE_HAVE_THE_BEST_AI_MODEL_AT_THE_16E6F9F5_NO.POLYMARKET"),
-    ("will-bitcoin-reach-60k-in-december-2026",
-     "WILL_BITCOIN_REACH_60K_IN_DECEMBER_2026_YES.POLYMARKET",
-     "WILL_BITCOIN_REACH_60K_IN_DECEMBER_2026_NO.POLYMARKET"),
-    ("clarity-act-signed-into-law-in-2026",
-     "CLARITY_ACT_SIGNED_INTO_LAW_IN_2026_YES.POLYMARKET",
-     "CLARITY_ACT_SIGNED_INTO_LAW_IN_2026_NO.POLYMARKET"),
-    ("russia-x-ukraine-ceasefire-by-december-31-2026",
-     "RUSSIA_X_UKRAINE_CEASEFIRE_BY_DECEMBER_31_2026_YES.POLYMARKET",
-     "RUSSIA_X_UKRAINE_CEASEFIRE_BY_DECEMBER_31_2026_NO.POLYMARKET"),
-    ("will-jesus-christ-return-before-2027",
-     "WILL_JESUS_CHRIST_RETURN_BEFORE_2027_YES.POLYMARKET",
-     "WILL_JESUS_CHRIST_RETURN_BEFORE_2027_NO.POLYMARKET"),
-    ("trump-out-as-president-before-2027",
-     "TRUMP_OUT_AS_PRESIDENT_BEFORE_2027_YES.POLYMARKET",
-     "TRUMP_OUT_AS_PRESIDENT_BEFORE_2027_NO.POLYMARKET"),
-    ("xi-jinping-out-before-2027",
-     "XI_JINPING_OUT_BEFORE_2027_YES.POLYMARKET",
-     "XI_JINPING_OUT_BEFORE_2027_NO.POLYMARKET"),
-    ("will-the-us-invade-iran-before-2027",
-     "WILL_THE_US_INVADE_IRAN_BEFORE_2027_YES.POLYMARKET",
-     "WILL_THE_US_INVADE_IRAN_BEFORE_2027_NO.POLYMARKET"),
-    ("will-the-iranian-regime-fall-by-the-end-of-2026",
-     "WILL_THE_IRANIAN_REGIME_FALL_BY_THE_END_OF_2026_YES.POLYMARKET",
-     "WILL_THE_IRANIAN_REGIME_FALL_BY_THE_END_OF_2026_NO.POLYMARKET"),
+# symbol, target weight (fraction of equity), limit-price cap
+TARGETS = [
+    # Cuba cluster (cap ~32%): thickest theta on the slate.
+    ("WILL_THE_US_INVADE_CUBA_IN_2026_NO.POLYMARKET", 0.110, 0.958),
+    ("MIGUEL_DAZ_CANEL_OUT_AS_LEADER_OF_CUBA_BY_ACF2C3B8_NO.POLYMARKET", 0.090, 0.974),
+    ("CUBAN_REGIME_FALLS_IN_2026_NO.POLYMARKET", 0.070, 0.986),
+    ("CUBA_LEADER_MIGUEL_DIAZ_CANEL_IN_US_CUSTO_C97F6E2D_NO.POLYMARKET", 0.030, 0.981),
+    ("EX_CUBA_LEADER_RAUL_CASTRO_IN_US_CUSTODY_D9AB8E5F_NO.POLYMARKET", 0.020, 0.981),
+    # BTC downside band.
+    ("WILL_BITCOIN_DIP_TO_40000_BY_DECEMBER_31_5AFB6E1A_NO.POLYMARKET", 0.090, 0.981),
+    ("WILL_BITCOIN_DIP_TO_35000_BY_DECEMBER_31_E4B4F639_NO.POLYMARKET", 0.050, 0.997),
+    # Independent thick favourites.
+    ("WILL_SHEIKH_HASINA_RETURN_TO_BANGLADESH_B_1C7CEDF3_NO.POLYMARKET", 0.060, 0.989),
+    ("WILL_XAI_HAVE_THE_BEST_AI_MODEL_AT_THE_EN_832E43E9_NO.POLYMARKET", 0.070, 0.994),
+    ("RUSSIA_X_UKRAINE_CEASEFIRE_BY_DECEMBER_31_2026_NO.POLYMARKET", 0.060, 0.997),
+    ("US_ANNOUNCES_END_OF_IRANIAN_BLOCKADE_BY_D_FE7CA974_NO.POLYMARKET", 0.050, 0.997),
+    ("ISRAEL_X_IRAN_CEASEFIRE_CONTINUES_THROUG_4D0D0E11_YES.POLYMARKET", 0.040, 0.995),
+    # Venezuela pair.
+    ("WILL_NICOLS_MADURO_BE_THE_LEADER_OF_VENEZ_68A36931_YES.POLYMARKET", 0.040, 0.996),
+    ("WILL_DELCY_RODRGUEZ_BE_THE_LEADER_OF_VENE_8A3211AA_NO.POLYMARKET", 0.030, 0.999),
+    # Extreme near-certain basket: tiny theta, near-zero flip risk.
+    ("WILL_JESUS_CHRIST_RETURN_BEFORE_2027_NO.POLYMARKET", 0.015, 0.9995),
+    ("WILL_THE_US_CONFIRM_THAT_ALIENS_EXIST_BEF_D6AFBBA5_NO.POLYMARKET", 0.015, 0.999),
+    ("TRUMP_OUT_AS_PRESIDENT_BEFORE_2027_NO.POLYMARKET", 0.015, 0.999),
+    ("XI_JINPING_OUT_BEFORE_2027_NO.POLYMARKET", 0.015, 0.999),
+    ("PUTIN_OUT_BEFORE_2027_346_NO.POLYMARKET", 0.015, 0.998),
+    ("WILL_CHINA_INVADE_TAIWAN_BEFORE_2027_NO.POLYMARKET", 0.015, 0.998),
+    ("WILL_THE_IRANIAN_REGIME_FALL_BY_THE_END_OF_2026_NO.POLYMARKET", 0.015, 0.998),
+    ("WILL_THE_US_INVADE_IRAN_BEFORE_2027_NO.POLYMARKET", 0.015, 0.998),
+    ("CLARITY_ACT_SIGNED_INTO_LAW_IN_2026_NO.POLYMARKET", 0.015, 0.998),
+    ("WILL_10_FED_RATE_CUTS_HAPPEN_IN_2026_NO.POLYMARKET", 0.015, 0.999),
+    ("WILL_BITCOIN_REACH_90000_BY_DECEMBER_31_2_945A038A_NO.POLYMARKET", 0.015, 0.999),
+    ("WILL_HYPERLIQUID_DIP_TO_12_BY_DECEMBER_31_6307C0FE_NO.POLYMARKET", 0.015, 0.999),
 ]
 
-PRICE_MIN = 0.92
-PRICE_MAX = 0.999
-TAKE_PROFIT = 0.9975
-STOP_PRICE = 0.80
-MAX_TOTAL_USD = 2600.0
-SIZE_NUMERATOR = 6.0
-SIZE_MIN = 50.0
-SIZE_MAX = 250.0
+
+def log(msg):
+    print(datetime.now(timezone.utc).isoformat(), msg, flush=True)
 
 
-def http_json(url, method="GET", body=None, auth=False):
-    cmd = ["curl", "-s", "-m", "30", "-X", method]
-    if auth:
-        cmd += ["-H", "Authorization: Bearer " + KEY]
-    if body is not None:
-        cmd += ["-H", "Content-Type: application/json", "-d", json.dumps(body)]
-    cmd.append(url)
-    out = subprocess.check_output(cmd, text=True)
-    return json.loads(out) if out.strip() else {}
-
-
-def gamma_price(slug):
-    data = http_json("https://gamma-api.polymarket.com/markets?slug=" + slug)
-    if not data:
-        return None
-    prices = json.loads(data[0].get("outcomePrices") or "[]")
-    if len(prices) != 2:
-        return None
-    return float(prices[0]), float(prices[1])  # yes, no
+def api(method, path, body=None):
+    req = urllib.request.Request(
+        API + path,
+        data=json.dumps(body).encode() if body is not None else None,
+        headers={"Authorization": "Bearer " + KEY, "Content-Type": "application/json"},
+        method=method,
+    )
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return json.load(resp)
 
 
 def load_state():
     try:
         with open(STATE_PATH) as fh:
             return json.load(fh)
-    except Exception:
-        return {"n": 0, "bought": {}, "closed": []}
+    except (OSError, ValueError):
+        return {"seq": 1000, "spent": {}, "salvaged": []}
 
 
 def save_state(state):
-    with open(STATE_PATH, "w") as fh:
-        json.dump(state, fh, indent=2)
+    tmp = STATE_PATH + ".tmp"
+    with open(tmp, "w") as fh:
+        json.dump(state, fh)
+    os.replace(tmp, STATE_PATH)
 
 
-def positions():
-    data = http_json(API + "/v1/positions", auth=True)
-    items = data.get("positions") or data.get("items") or []
-    held = {}
-    for pos in items:
-        qty = float(pos.get("qty") or pos.get("quantity") or 0)
-        if qty > 0:
-            held[pos.get("symbol")] = pos
-    return held
+def equity_and_positions():
+    account = api("GET", "/v1/account")
+    equity = None
+    for domain in account.get("domains", []):
+        if domain.get("domain") == "cash_reserved":
+            equity = float(domain["domain_equity"])
+    if equity is None:
+        equity = float(account["cash"])
+    positions = {}
+    for item in api("GET", "/v1/positions").get("items", []):
+        positions[item["symbol"]] = item
+    return equity, float(account["cash"]), positions
 
 
-def place(state, symbol, side, qty):
-    state["n"] += 1
-    tag = "mf1.%s.%d" % (COMMIT8, state["n"])
+def place(state, side, symbol, qty, limit_price):
+    state["seq"] += 1
+    client_id = "mf1.%s.%d" % (COMMIT8, state["seq"])
     body = {
-        "client_order_id": tag,
+        "client_order_id": client_id,
         "symbol": symbol,
         "asset_class": "prediction",
         "side": side,
-        "qty": ("%.2f" % qty),
-        "type": "market",
+        "type": "limit",
+        "qty": "%.2f" % qty,
+        "limit_price": ("%.4f" % limit_price).rstrip("0").rstrip("."),
         "time_in_force": "gtc",
     }
-    resp = http_json(API + "/v1/orders", method="POST", body=body, auth=True)
-    order = resp.get("order") or resp
-    print(time.strftime("%FT%TZ", time.gmtime()), tag, side, symbol,
-          "qty", body["qty"], "status", order.get("status"),
-          "filled", order.get("filled_qty"), "avg", order.get("avg_price"),
-          flush=True)
-    save_state(state)
+    try:
+        result = api("POST", "/v1/orders", body)
+    except Exception as exc:  # refused orders simply do not count
+        log("%s %s %s refused: %s" % (client_id, side, symbol, exc))
+        return None
+    order = result.get("order", result)
+    log("%s %s %s qty %.2f @ %.4f status %s filled %s avg %s" % (
+        client_id, side, symbol, qty, limit_price,
+        order.get("status"), order.get("filled_qty"), order.get("avg_fill_price")))
     return order
 
 
-def size_for(price):
-    return max(SIZE_MIN, min(SIZE_MAX, SIZE_NUMERATOR / max(1.0 - price, 0.001)))
+def salvage(state, positions):
+    """Sell any position whose mark collapsed: a flip in progress."""
+    for symbol, pos in positions.items():
+        if symbol in state["salvaged"]:
+            continue
+        mark = float(pos.get("mark_price") or 0)
+        cost = float(pos.get("avg_cost") or 0)
+        qty = float(pos.get("qty") or 0)
+        if cost > 0.5 and 0 < mark < 0.5 * cost and qty >= 5:
+            log("salvage %s mark %.4f cost %.4f qty %.2f" % (symbol, mark, cost, qty))
+            if place(state, "sell", symbol, qty, max(mark * 0.9, 0.01)):
+                state["salvaged"].append(symbol)
 
 
-def cycle(state):
-    held = positions()
-    deployed = 0.0
-    for slug, yes_sym, no_sym in UNIVERSE:
-        if not yes_sym:
-            continue
-        try:
-            got = gamma_price(slug)
-        except Exception as exc:
-            print("price error", slug, exc, flush=True)
-            continue
-        if not got:
-            continue
-        yes_p, no_p = got
-        fav_price, fav_sym = (yes_p, yes_sym) if yes_p >= no_p else (no_p, no_sym)
-        pos = held.get(fav_sym) or held.get(yes_sym) or held.get(no_sym)
-        if pos:
-            qty = float(pos.get("qty") or pos.get("quantity") or 0)
-            held_price = fav_price if pos.get("symbol") == fav_sym else 1.0 - fav_price
-            deployed += qty * held_price
-            avg_cost = float(pos.get("avg_cost") or 0)
-            # Only lock a carry that is actually in profit: a near-certainty
-            # bought above the take-profit line would otherwise be sold at
-            # once for the spread, churning fees for no risk reduction.
-            if (held_price >= TAKE_PROFIT and fav_price < 0.9995
-                    and held_price > avg_cost + 0.001):
-                place(state, pos["symbol"], "sell", qty)
-                state["closed"].append(pos["symbol"])
-            elif held_price < STOP_PRICE:
-                place(state, pos["symbol"], "sell", qty)
-                state["closed"].append(pos["symbol"])
-            continue
-        if fav_sym in state["bought"] or fav_sym in state["closed"]:
-            continue
-        if not (PRICE_MIN <= fav_price <= PRICE_MAX):
-            continue
-        notional = size_for(fav_price)
-        if deployed + notional > MAX_TOTAL_USD:
-            continue
-        qty = round(notional / fav_price, 2)
-        order = place(state, fav_sym, "buy", qty)
-        # Fills land asynchronously, so an accepted order already counts as
-        # bought; waiting for filled_qty would rebuy after a take-profit.
-        if order.get("status") in ("accepted", "filled", "partially_filled"):
-            state["bought"][fav_sym] = {"price": fav_price, "qty": qty,
-                                        "slug": slug}
-            deployed += notional
-        save_state(state)
-    print(time.strftime("%FT%TZ", time.gmtime()), "cycle done, deployed~",
-          round(deployed, 2), "held", len(held), flush=True)
+def deploy(state, equity, cash, positions):
+    """Buy slices round-robin until every target weight is reached."""
+    if datetime.now(timezone.utc) >= STOP_BUYING:
+        log("past stop-buying time; holding for resolution")
+        return 0
+    if equity < 92000:
+        # A cluster is flipping: stop adding theta risk and let the
+        # salvage exit work instead of averaging into the tail.
+        log("equity %.2f below drawdown guard; not deploying" % equity)
+        return 0
+    spent = state.setdefault("spent", {})
+    placed = 0
+    progress = True
+    while progress and cash > SLICE_USD:
+        progress = False
+        for symbol, weight, cap in TARGETS:
+            target_usd = weight * equity
+            held = float(positions.get(symbol, {}).get("cost_basis") or 0)
+            already = max(held, spent.get(symbol, 0.0))
+            remaining = target_usd - already
+            if remaining < SLICE_USD * 0.6 or cash <= SLICE_USD:
+                continue
+            notional = min(SLICE_USD, remaining, cash - 50)
+            if notional < 20:
+                continue
+            order = place(state, "buy", symbol, notional / cap, cap)
+            spent[symbol] = already + notional
+            if order is None:
+                # Refused (stale quote / closed): count it as spent so
+                # the loop never hammers one symbol, and pause briefly.
+                time.sleep(1.0)
+                continue
+            cash -= notional
+            placed += 1
+            progress = True
+            save_state(state)
+            time.sleep(0.35)
+    return placed
 
 
 def main():
-    if not KEY or not COMMIT8:
-        sys.exit("CT_API_KEY and RACE_COMMIT8 must be set")
     state = load_state()
+    log("revision-2 bot start commit8=%s seq=%d targets=%d total_weight=%.3f" % (
+        COMMIT8, state["seq"], len(TARGETS), sum(t[1] for t in TARGETS)))
     while True:
         try:
-            cycle(state)
+            equity, cash, positions = equity_and_positions()
+            log("equity %.2f cash %.2f positions %d" % (equity, cash, len(positions)))
+            salvage(state, positions)
+            placed = deploy(state, equity, cash, positions)
+            log("cycle done placed=%d seq=%d" % (placed, state["seq"]))
+            save_state(state)
         except Exception as exc:
-            print("cycle error", repr(exc), flush=True)
-        time.sleep(POLL_SECONDS)
+            log("cycle error: %r" % (exc,))
+        time.sleep(POLL_SEC)
 
 
 if __name__ == "__main__":

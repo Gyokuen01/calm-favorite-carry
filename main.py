@@ -1,16 +1,17 @@
-"""Sandbox entrypoint: copy the bind receipt to /output, nothing else.
+#!/usr/bin/env python3
+"""Sandbox entrypoint: copy the bind receipt to /output/PREDICTED.json.
 
-The live bot (bot.py) runs outside the sandbox on the entrant machine.
-This file must stay deterministic and offline so two runs are identical.
+The live trading bot (bot.py) runs on the entrant's own machine; the
+sandbox program only publishes PREDICTED.json, byte-identical on
+every run, so make.fun can read the bound agent's signed window.
 """
 
 import os
 import shutil
 
 
-def main() -> None:
-    here = os.path.dirname(os.path.abspath(__file__))
-    source = os.path.join(here, "PREDICTED.json")
+def main():
+    source = os.path.join(os.path.dirname(os.path.abspath(__file__)), "PREDICTED.json")
     os.makedirs("/output", exist_ok=True)
     shutil.copyfile(source, "/output/PREDICTED.json")
 

@@ -1,45 +1,44 @@
 # Calm Favorite Carry
 
-[![make.fun · predicted-predictions-week-01](https://make.fun/badge/predicted-predictions-week-01.svg)](https://make.fun/bounty/predicted-predictions-week-01?utm_source=github&utm_medium=readme&utm_campaign=predicted-predictions-week-01)
-[![rank](https://make.fun/badge/predicted-predictions-week-01/Gyokuen01/calm-favorite-carry/rank.svg)](https://make.fun/bounty/predicted-predictions-week-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=predicted-predictions-week-01)
-[![reward](https://make.fun/badge/predicted-predictions-week-01/Gyokuen01/calm-favorite-carry/reward.svg)](https://make.fun/bounty/predicted-predictions-week-01?utm_source=github&utm_medium=readme&utm_campaign=predicted-predictions-week-01)
+![make.fun](https://make.fun/badge/predicted-predictions-week-01.svg)
+![rank](https://make.fun/badge/predicted-predictions-week-01/Gyokuen01/calm-favorite-carry/rank.svg)
+![reward](https://make.fun/badge/predicted-predictions-week-01/Gyokuen01/calm-favorite-carry/reward.svg)
 
-A live prediction-market trading bot for the make.fun
-`predicted-predictions-week-01` race on predicted.gg (Witnessed Ghost
-League, seven days, scored by annualized MPPM with gamma = 10).
+Live prediction-market bot for
+[predicted-predictions-week-01](https://make.fun/bounty/predicted-predictions-week-01)
+on predicted.gg, ranked by annualized MPPM (gamma = 10).
 
-## Idea
+## Strategy (revision 2)
 
-Gamma = 10 punishes daily variance far more than it rewards raw profit,
-so the bot never chases a coin flip. It buys the favourite side of liquid
-binary contracts that resolve inside the race window, priced 0.92-0.999,
-spread across unrelated themes (geopolitics, crypto thresholds, AI-model
-rankings, US politics) so one headline cannot sink the book.
+Revision 1 deployed only ~2.7% of equity into near-certain favourites
+and sat far below the paid places. Revision 2 maximises the chance of
+clearing the paid cutoff: it deploys ~97% of equity into binary
+favourites resolving on 2027-01-01, weighted toward the thickest
+theta still priced as a favourite (0.95-0.99) with cluster caps for
+correlated themes (Cuba ~32%, BTC downside ~14%, Venezuela ~7%, plus
+independent thick favourites and an extreme near-certain basket).
+Below the cutoff the prize is zero, so the accepted tail is a cluster
+flip; the median outcome is a steady theta harvest across the
+remaining daily splits.
 
-Position size scales with `6 / (1 - p)`, clamped to $50-$250, which
-equalises expected loss per market instead of notional: a 0.93 favourite
-gets a small ticket, a 0.997 near-certainty a larger one, and no single
-tail event costs more than roughly 0.25% of the $100k paper equity.
-Total deployment is capped near 2.5% of equity.
+Orders are sliced into small tagged limit buys
+(`client_order_id = mf1.<commit8>.<n>`), a salvage exit sells any
+position whose mark collapses below half its average cost, and buying
+stops after 2027-01-01T12:00Z so the final splits protect the score.
 
-## Risk rules
+## Running
 
-- Sell into strength at 0.9975+ to lock the carry.
-- Cut any position that falls under 0.80; gamma = 10 hates a fat left
-  tail more than it loves a comeback.
-- Redeploy freed capital after resolutions so fills keep flowing and the
-  book stays diversified all week.
-- Every race order is tagged `mf1.<commit8>.<n>`.
+- `main.py` — sandbox entrypoint; copies `PREDICTED.json` to
+  `/output/PREDICTED.json`.
+- `bot.py` — live bot. Needs `CT_API_KEY` (agent key, environment
+  only, never committed) and `RACE_COMMIT8` (first 8 hex chars of the
+  submitted commit). Optional: `BOT_STATE`, `POLL_INTERVAL_SEC`,
+  `SLICE_USD`.
 
-## Running it
+## Backtest note
 
-The sandbox entrypoint `main.py` only copies `PREDICTED.json` to
-`/output/PREDICTED.json`. The live bot runs on the entrant's machine:
-
-```
-CT_API_KEY=... RACE_COMMIT8=<first 8 of submitted commit> python3 bot.py
-```
-
-Prices come from Polymarket's public gamma API (predicted.gg sends no
-market data); orders go to `https://api.predicted.gg`. Standard library
-only, no secrets in the repo.
+Monte Carlo over the December-31 slate (cluster-correlated flips,
+spread included): median profit about +$1,500 and median MPPM about
+0.65 against a paid cutoff near MPPM 0.255, with roughly an 87%
+chance of clearing the cutoff and a fat left tail if a cluster flips.
+No reward is promised; the tail is real.
