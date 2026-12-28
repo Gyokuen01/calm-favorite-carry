@@ -25,6 +25,7 @@ spread.  The API key comes from the environment and is never logged.
 import json
 import os
 import time
+import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 
@@ -76,14 +77,27 @@ def log(msg):
 
 
 def api(method, path, body=None):
-    req = urllib.request.Request(
-        API + path,
-        data=json.dumps(body).encode() if body is not None else None,
-        headers={"Authorization": "Bearer " + KEY, "Content-Type": "application/json"},
-        method=method,
-    )
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        return json.load(resp)
+    last_exc = None
+    for attempt in range(5):
+        req = urllib.request.Request(
+            API + path,
+            data=json.dumps(body).encode() if body is not None else None,
+            headers={
+                "Authorization": "Bearer " + KEY,
+                "Content-Type": "application/json",
+                "Connection": "close",
+            },
+            method=method,
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                return json.load(resp)
+        except urllib.error.HTTPError:
+            raise  # a real refusal: retrying will not change it
+        except Exception as exc:  # truncated / dropped connection
+            last_exc = exc
+            time.sleep(1.5 * (attempt + 1))
+    raise last_exc
 
 
 def load_state():
