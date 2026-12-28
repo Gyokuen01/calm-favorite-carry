@@ -54,10 +54,10 @@ TARGETS = [
     ("US_ANNOUNCES_END_OF_IRANIAN_BLOCKADE_BY_D_FE7CA974_NO.POLYMARKET", 0.050, 0.997),
     ("ISRAEL_X_IRAN_CEASEFIRE_CONTINUES_THROUG_4D0D0E11_YES.POLYMARKET", 0.040, 0.995),
     # Venezuela pair.
-    ("WILL_NICOLS_MADURO_BE_THE_LEADER_OF_VENEZ_68A36931_YES.POLYMARKET", 0.040, 0.996),
+    ("WILL_NICOLS_MADURO_BE_THE_LEADER_OF_VENEZ_B71919E5_YES.POLYMARKET", 0.040, 0.996),
     ("WILL_DELCY_RODRGUEZ_BE_THE_LEADER_OF_VENE_8A3211AA_NO.POLYMARKET", 0.030, 0.999),
     # Extreme near-certain basket: tiny theta, near-zero flip risk.
-    ("WILL_JESUS_CHRIST_RETURN_BEFORE_2027_NO.POLYMARKET", 0.015, 0.9995),
+    ("WILL_JESUS_CHRIST_RETURN_BEFORE_2027_NO.POLYMARKET", 0.015, 0.999),
     ("WILL_THE_US_CONFIRM_THAT_ALIENS_EXIST_BEF_D6AFBBA5_NO.POLYMARKET", 0.015, 0.999),
     ("TRUMP_OUT_AS_PRESIDENT_BEFORE_2027_NO.POLYMARKET", 0.015, 0.999),
     ("XI_JINPING_OUT_BEFORE_2027_NO.POLYMARKET", 0.015, 0.999),
@@ -165,7 +165,12 @@ def deploy(state, equity, cash, positions):
         # salvage exit work instead of averaging into the tail.
         log("equity %.2f below drawdown guard; not deploying" % equity)
         return 0
-    spent = state.setdefault("spent", {})
+    # Reconcile spent against actual filled cost each cycle: refused
+    # or unfilled slices must not count toward the target weight.
+    spent = {}
+    for symbol, _weight, _cap in TARGETS:
+        spent[symbol] = float(positions.get(symbol, {}).get("cost_basis") or 0)
+    state["spent"] = spent
     placed = 0
     progress = True
     while progress and cash > SLICE_USD:
@@ -181,12 +186,14 @@ def deploy(state, equity, cash, positions):
             if notional < 20:
                 continue
             order = place(state, "buy", symbol, notional / cap, cap)
-            spent[symbol] = already + notional
             if order is None:
-                # Refused (stale quote / closed): count it as spent so
-                # the loop never hammers one symbol, and pause briefly.
+                # Refused (stale quote / closed): do not count it as
+                # spent; the next cycle retries from actual fills.
+                # Mark it done for this cycle to avoid hammering.
+                spent[symbol] = target_usd
                 time.sleep(1.0)
                 continue
+            spent[symbol] = already + notional
             cash -= notional
             placed += 1
             progress = True
