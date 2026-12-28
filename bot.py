@@ -77,19 +77,33 @@ def log(msg):
 
 
 def api(method, path, body=None):
+    # requests handles this host's egress proxy cleanly where urllib
+    # gets truncated chunked responses; fall back to urllib if absent.
+    try:
+        import requests
+    except ImportError:
+        requests = None
     last_exc = None
     for attempt in range(5):
-        req = urllib.request.Request(
-            API + path,
-            data=json.dumps(body).encode() if body is not None else None,
-            headers={
-                "Authorization": "Bearer " + KEY,
-                "Content-Type": "application/json",
-                "Connection": "close",
-            },
-            method=method,
-        )
         try:
+            if requests is not None:
+                resp = requests.request(
+                    method, API + path, json=body, timeout=60,
+                    headers={"Authorization": "Bearer " + KEY})
+                if resp.status_code >= 400:
+                    raise urllib.error.HTTPError(
+                        API + path, resp.status_code, resp.text[:200], None, None)
+                return resp.json()
+            req = urllib.request.Request(
+                API + path,
+                data=json.dumps(body).encode() if body is not None else None,
+                headers={
+                    "Authorization": "Bearer " + KEY,
+                    "Content-Type": "application/json",
+                    "Connection": "close",
+                },
+                method=method,
+            )
             with urllib.request.urlopen(req, timeout=60) as resp:
                 return json.load(resp)
         except urllib.error.HTTPError:
