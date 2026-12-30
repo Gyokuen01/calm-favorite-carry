@@ -41,7 +41,8 @@ KEY = os.environ.get("CT_API_KEY", "")
 COMMIT8 = os.environ.get("RACE_COMMIT8", "00000000")
 STATE_PATH = os.environ.get("BOT_STATE", "bot-state-v3.json")
 POLL_SEC = float(os.environ.get("POLL_SEC", "20"))
-SLICE_USD = float(os.environ.get("SLICE_USD", "12"))
+SLICE_USD = float(os.environ.get("SLICE_USD", "25"))
+ORDER_SLEEP = float(os.environ.get("ORDER_SLEEP", "2.05"))
 DRY_RUN = os.environ.get("DRY_RUN", "") == "1"
 BUY_STOP = datetime(2027, 1, 2, 18, 0, tzinfo=timezone.utc)
 EQUITY_FLOOR = 92000.0
@@ -219,46 +220,50 @@ def run_cycle(state):
             log("salvage sell %s qty=%.1f mark=%.3f status=%s" % (p["symbol"], sell_qty, mark, status))
 
     # 2) Sell near-par leg-1 positions in slices to free settlement cash.
-    for p in positions:
+    sell_budget = 220
+    for p in sorted(positions, key=lambda row: -float(row["market_value"])):
+        if sell_budget <= 0:
+            break
         if p["symbol"] in target_symbols:
             continue
         mark = float(p["mark_price"])
         qty = float(p["qty"])
         if mark >= NEAR_PAR and qty > 0:
-            slices = int(min(2000, (qty * mark) // SLICE_USD))
+            slices = int(min(60, (qty * mark) // SLICE_USD))
             for _ in range(max(1, slices)):
                 if qty <= 0:
                     break
                 sell_qty = min(qty, SLICE_USD / mark)
                 status, _ = place(state, p["symbol"], "sell", sell_qty, mark - 0.002)
                 orders_this_cycle += 1
+                sell_budget -= 1
                 qty -= sell_qty
                 if status == 429:
                     log("rate limited on sells, backing off")
-                    time.sleep(60)
+                    time.sleep(25)
                     break
-                time.sleep(0 if DRY_RUN else 0.12)
+                time.sleep(0 if DRY_RUN else ORDER_SLEEP)
             log("near-par sell %s mark=%.4f slices=%d" % (p["symbol"], mark, slices))
 
     # 2b) Tag top-up on the final day: if slicing so far has not cleared
     # the tagged-share gate with margin, churn near-par slices (spread is
     # a fraction of a cent there) until it has.
     now = datetime.now(timezone.utc)
-    if datetime(2027, 1, 2, 6, 0, tzinfo=timezone.utc) <= now <= datetime(2027, 1, 2, 20, 0, tzinfo=timezone.utc) \
+    if datetime(2027, 1, 1, 0, 0, tzinfo=timezone.utc) <= now <= datetime(2027, 1, 2, 20, 0, tzinfo=timezone.utc) \
             and state["placed"] < 11500:
         par_symbol = active[-1][0]
         par_price = active[-1][4]
-        for i in range(200):
+        for i in range(150):
             if state["placed"] >= 11500:
                 break
             side = "buy" if i % 2 == 0 else "sell"
             limit_price = min(0.999, par_price + 0.001) if side == "buy" else max(0.001, par_price - 0.001)
-            status, _ = place(state, par_symbol, side, SLICE_USD / limit_price, limit_price)
+            status, _ = place(state, par_symbol, side, 10.0 / limit_price, limit_price)
             orders_this_cycle += 1
             if status == 429:
-                time.sleep(60)
+                time.sleep(25)
                 break
-            time.sleep(0 if DRY_RUN else 0.12)
+            time.sleep(0 if DRY_RUN else ORDER_SLEEP)
         log("tag top-up placed_v3=%d" % state["placed"])
         save_state(state)
 
@@ -280,7 +285,7 @@ def run_cycle(state):
         held = float(by_symbol.get(use_symbol, {}).get("market_value", 0))
         deficits.append([weight * deploy_base - held, use_symbol, orig_symbol, max_price, price, fallback])
     guard = 0
-    while cash > SLICE_USD and guard < 600:
+    while cash > SLICE_USD and guard < 260:
         guard += 1
         deficits.sort(key=lambda row: -row[0])
         top = deficits[0]
@@ -301,7 +306,7 @@ def run_cycle(state):
             state["refusals"][use_symbol] = 0
         elif status == 429:
             log("rate limited on buys, backing off")
-            time.sleep(60)
+            time.sleep(25)
             break
         else:
             state["refusals"][use_symbol] = state["refusals"].get(use_symbol, 0) + 1
@@ -312,7 +317,7 @@ def run_cycle(state):
                 log("switching %s -> fallback %s" % (orig_symbol, fallback))
             top[0] = 0
             break
-        time.sleep(0 if DRY_RUN else 0.12)
+        time.sleep(0 if DRY_RUN else ORDER_SLEEP)
     log("cycle done orders=%d cash_left=%.2f" % (orders_this_cycle, cash))
     save_state(state)
 
