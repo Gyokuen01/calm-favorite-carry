@@ -18,9 +18,8 @@ live board already prices below the top-10 cutoff, so v3 recycles capital:
   3. As the rest of leg 1 resolves or reaches near-par, keep rolling the
      freed cash into the same target weights until the buy stop.
 
-Every race order is tagged mf1.<commit8>.<n>.  Slices are about $10 so the
-tagged share for this commit clears the 80% gate against the ~2.5k orders
-the earlier commits already placed.  A salvage rule sells any position
+Every race order is tagged mf1.<commit8>.<n>.  The venue allows 30 orders per 10 minutes, so slices are about $750 and
+orders are paced 21 seconds apart; every order carries the tag.  A salvage rule sells any position
 marked under half its cost, and buying stops if equity falls under $92k.
 
 Prices come from Polymarket's public gamma API (predicted.gg sends account
@@ -41,8 +40,8 @@ KEY = os.environ.get("CT_API_KEY", "")
 COMMIT8 = os.environ.get("RACE_COMMIT8", "00000000")
 STATE_PATH = os.environ.get("BOT_STATE", "bot-state-v3.json")
 POLL_SEC = float(os.environ.get("POLL_SEC", "20"))
-SLICE_USD = float(os.environ.get("SLICE_USD", "25"))
-ORDER_SLEEP = float(os.environ.get("ORDER_SLEEP", "2.05"))
+SLICE_USD = float(os.environ.get("SLICE_USD", "750"))
+ORDER_SLEEP = float(os.environ.get("ORDER_SLEEP", "21"))
 DRY_RUN = os.environ.get("DRY_RUN", "") == "1"
 BUY_STOP = datetime(2027, 1, 2, 18, 0, tzinfo=timezone.utc)
 EQUITY_FLOOR = 92000.0
@@ -220,7 +219,7 @@ def run_cycle(state):
             log("salvage sell %s qty=%.1f mark=%.3f status=%s" % (p["symbol"], sell_qty, mark, status))
 
     # 2) Sell near-par leg-1 positions in slices to free settlement cash.
-    sell_budget = 220
+    sell_budget = 40
     for p in sorted(positions, key=lambda row: -float(row["market_value"])):
         if sell_budget <= 0:
             break
@@ -229,12 +228,12 @@ def run_cycle(state):
         mark = float(p["mark_price"])
         qty = float(p["qty"])
         if mark >= NEAR_PAR and qty > 0:
-            slices = int(min(60, (qty * mark) // SLICE_USD))
+            slices = int(min(40, (qty * mark) // SLICE_USD))
             for _ in range(max(1, slices)):
                 if qty <= 0:
                     break
                 sell_qty = min(qty, SLICE_USD / mark)
-                status, _ = place(state, p["symbol"], "sell", sell_qty, mark - 0.002)
+                status, _ = place(state, p["symbol"], "sell", sell_qty, mark - 0.004)
                 orders_this_cycle += 1
                 sell_budget -= 1
                 qty -= sell_qty
@@ -245,27 +244,7 @@ def run_cycle(state):
                 time.sleep(0 if DRY_RUN else ORDER_SLEEP)
             log("near-par sell %s mark=%.4f slices=%d" % (p["symbol"], mark, slices))
 
-    # 2b) Tag top-up on the final day: if slicing so far has not cleared
-    # the tagged-share gate with margin, churn near-par slices (spread is
-    # a fraction of a cent there) until it has.
     now = datetime.now(timezone.utc)
-    if datetime(2027, 1, 1, 0, 0, tzinfo=timezone.utc) <= now <= datetime(2027, 1, 2, 20, 0, tzinfo=timezone.utc) \
-            and state["placed"] < 11500:
-        par_symbol = active[-1][0]
-        par_price = active[-1][4]
-        for i in range(150):
-            if state["placed"] >= 11500:
-                break
-            side = "buy" if i % 2 == 0 else "sell"
-            limit_price = min(0.999, par_price + 0.001) if side == "buy" else max(0.001, par_price - 0.001)
-            status, _ = place(state, par_symbol, side, 10.0 / limit_price, limit_price)
-            orders_this_cycle += 1
-            if status == 429:
-                time.sleep(25)
-                break
-            time.sleep(0 if DRY_RUN else ORDER_SLEEP)
-        log("tag top-up placed_v3=%d" % state["placed"])
-        save_state(state)
 
     # 3) Buy leg-2 targets toward weight * deployable equity.
     if now >= BUY_STOP:
@@ -285,14 +264,14 @@ def run_cycle(state):
         held = float(by_symbol.get(use_symbol, {}).get("market_value", 0))
         deficits.append([weight * deploy_base - held, use_symbol, orig_symbol, max_price, price, fallback])
     guard = 0
-    while cash > SLICE_USD and guard < 260:
+    while cash > SLICE_USD and guard < 40:
         guard += 1
         deficits.sort(key=lambda row: -row[0])
         top = deficits[0]
         if top[0] <= SLICE_USD * 0.5:
             break
         _, use_symbol, orig_symbol, max_price, price, fallback = top
-        limit_price = min(max_price, price + 0.008)
+        limit_price = min(max_price, price + 0.012)
         if price > max_price:
             top[0] = 0
             log("skip %s price %.3f above cap %.3f" % (use_symbol, price, max_price))

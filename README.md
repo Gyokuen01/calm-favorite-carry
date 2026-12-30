@@ -37,7 +37,7 @@ ceasefire break, which is the price of reaching the top 10 at all.
 ## Guardrails
 
 - Every race order carries `client_order_id` of the form `mf1.<commit8>.<n>`.
-- Slices of about $25, plus a near-par tag top-up on the final day, keep the tagged-order share for this commit above the
+- Slices of about $750 paced under the venue limit of 30 orders per 10 minutes keep every order tagged for the
   80% gate against orders placed by earlier commits.
 - Salvage: any position marked under half its average cost is sold.
 - No buying below $92k equity, no buying after 2 Jan 18:00 UTC, limit prices
