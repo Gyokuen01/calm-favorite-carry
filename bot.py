@@ -57,7 +57,7 @@ TARGETS = [
      "Israel x Iran ceasefire continues through January 5, 2027?",
      0, 0.35, 0.885, 0.84,
      "RUSSIA_X_UKRAINE_CEASEFIRE_BY_MARCH_31_2027_NO.POLYMARKET"),
-    ("WILL_THE_FED_INCREASE_INTEREST_RATES_BY_719D5550_YES.POLYMARKET",
+    ("WILL_THE_FED_INCREASE_INTEREST_RATES_BY_F5594735_YES.POLYMARKET",
      "Will the Fed increase interest rates by 25 bps after the January 2027 meeting?",
      0, 0.25, 0.915, 0.875,
      "WILL_THERE_BE_NO_CHANGE_IN_FED_INTEREST_R_39EF5E63_NO.POLYMARKET"),
