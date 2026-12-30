@@ -1,8 +1,8 @@
 # Calm Favorite Carry
 
-![competition](https://make.fun/badge/predicted-predictions-week-01.svg)
-![rank](https://make.fun/badge/predicted-predictions-week-01/Gyokuen01/calm-favorite-carry/rank.svg)
-![reward](https://make.fun/badge/predicted-predictions-week-01/Gyokuen01/calm-favorite-carry/reward.svg)
+[![competition](https://make.fun/badge/predicted-predictions-week-01.svg)](https://make.fun/bounty/predicted-predictions-week-01)
+[![rank](https://make.fun/badge/predicted-predictions-week-01/Gyokuen01/calm-favorite-carry/rank.svg)](https://make.fun/bounty/predicted-predictions-week-01)
+[![reward](https://make.fun/badge/predicted-predictions-week-01/Gyokuen01/calm-favorite-carry/reward.svg)](https://make.fun/bounty/predicted-predictions-week-01)
 
 A live prediction-market bot for the make.fun `predicted-predictions-week-01`
 race on predicted.gg, scored by annualized MPPM at gamma 10 over eight daily
