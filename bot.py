@@ -28,6 +28,7 @@ secret is stored in this repository.
 """
 
 import json
+import math
 import os
 import sys
 import time
@@ -271,7 +272,7 @@ def run_cycle(state):
         if top[0] <= SLICE_USD * 0.5:
             break
         _, use_symbol, orig_symbol, max_price, price, fallback = top
-        limit_price = min(max_price, price + 0.012)
+        limit_price = min(max_price, math.ceil((price + 0.004) * 100) / 100)
         if price > max_price:
             top[0] = 0
             log("skip %s price %.3f above cap %.3f" % (use_symbol, price, max_price))
@@ -295,7 +296,7 @@ def run_cycle(state):
                 state["switched"][orig_symbol] = fallback
                 log("switching %s -> fallback %s" % (orig_symbol, fallback))
             top[0] = 0
-            break
+            continue
         time.sleep(0 if DRY_RUN else ORDER_SLEEP)
     log("cycle done orders=%d cash_left=%.2f" % (orders_this_cycle, cash))
     save_state(state)
