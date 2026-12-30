@@ -1,44 +1,54 @@
 # Calm Favorite Carry
 
-![make.fun](https://make.fun/badge/predicted-predictions-week-01.svg)
+![competition](https://make.fun/badge/predicted-predictions-week-01.svg)
 ![rank](https://make.fun/badge/predicted-predictions-week-01/Gyokuen01/calm-favorite-carry/rank.svg)
 ![reward](https://make.fun/badge/predicted-predictions-week-01/Gyokuen01/calm-favorite-carry/reward.svg)
 
-Live prediction-market bot for
-[predicted-predictions-week-01](https://make.fun/bounty/predicted-predictions-week-01)
-on predicted.gg, ranked by annualized MPPM (gamma = 10).
+A live prediction-market bot for the make.fun `predicted-predictions-week-01`
+race on predicted.gg, scored by annualized MPPM at gamma 10 over eight daily
+splits.
 
-## Strategy (revision 2)
+## Strategy, version 3: second theta leg
 
-Revision 1 deployed only ~2.7% of equity into near-certain favourites
-and sat far below the paid places. Revision 2 maximises the chance of
-clearing the paid cutoff: it deploys ~97% of equity into binary
-favourites resolving on 2027-01-01, weighted toward the thickest
-theta still priced as a favourite (0.95-0.99) with cluster caps for
-correlated themes (Cuba ~32%, BTC downside ~14%, Venezuela ~7%, plus
-independent thick favourites and an extreme near-certain basket).
-Below the cutoff the prize is zero, so the accepted tail is a cluster
-flip; the median outcome is a steady theta harvest across the
-remaining daily splits.
+Version 2 deployed about 95% of equity into near-certain favourites resolving
+31 December / 1 January (Cuba, Bitcoin-dip and assorted NO contracts at
+0.95-0.999). That leg's maximum payout caps profit near +$1.5k, below the
+live top-10 cutoff, so holding it cannot reach the top 10. Version 3 recycles
+the capital instead of waiting for settlement:
 
-Orders are sliced into small tagged limit buys
-(`client_order_id = mf1.<commit8>.<n>`), a salvage exit sells any
-position whose mark collapses below half its average cost, and buying
-stops after 2027-01-01T12:00Z so the final splits protect the score.
+1. Sell leg-1 positions marked at 0.995 or better, in small tagged slices.
+2. Redeploy into the shortest-dated favourites still open after the deadline
+   (open positions count at mark): Israel-Iran ceasefire through 5 Jan
+   (35%, near 0.84), a January Fed hike of 25 bps (25%, near 0.875), US-Cuba
+   ceasefire through 15 Jan (20%, near 0.695), Cuban regime falls by 31 Jan
+   NO (10%, near 0.968) and a near-par movie contract (10%). Hazard-model
+   theta on the ceasefires is the convexity: conditional on no break, their
+   marks drift toward par as the deadline split closes.
+3. Roll the rest of leg 1 into the same weights as it resolves or reaches
+   near-par, stopping buys on 2 Jan 18:00 UTC.
 
-## Running
+Monte Carlo over the eight splits (40,000 trials, cluster-correlated leg-1
+flips, hazard breaks, spread and slicing costs) measured P(top-10 proxy
+MPPM) at 0.00 for holding leg 1 to payout and about 0.71-0.80 for this
+second leg, with P(paid-place proxy) easing from about 0.90 to about 0.81.
+Median profit moved from about +$1.5k to about +$4.2k; the left tail is a
+ceasefire break, which is the price of reaching the top 10 at all.
 
-- `main.py` — sandbox entrypoint; copies `PREDICTED.json` to
-  `/output/PREDICTED.json`.
-- `bot.py` — live bot. Needs `CT_API_KEY` (agent key, environment
-  only, never committed) and `RACE_COMMIT8` (first 8 hex chars of the
-  submitted commit). Optional: `BOT_STATE`, `POLL_INTERVAL_SEC`,
-  `SLICE_USD`.
+## Guardrails
 
-## Backtest note
+- Every race order carries `client_order_id` of the form `mf1.<commit8>.<n>`.
+- Slices of about $10 keep the tagged-order share for this commit above the
+  80% gate against orders placed by earlier commits.
+- Salvage: any position marked under half its average cost is sold.
+- No buying below $92k equity, no buying after 2 Jan 18:00 UTC, limit prices
+  capped per target, and a fallback NO contract if the venue refuses a side.
+- Prices come from Polymarket's public gamma API; predicted.gg supplies
+  account and position marks. The agent key is read from `CT_API_KEY` in the
+  environment and is never committed.
 
-Monte Carlo over the December-31 slate (cluster-correlated flips,
-spread included): median profit about +$1,500 and median MPPM about
-0.65 against a paid cutoff near MPPM 0.255, with roughly an 87%
-chance of clearing the cutoff and a fat left tail if a cluster flips.
-No reward is promised; the tail is real.
+## Files
+
+- `PREDICTED.json` — bind-by-receipt for the race agent.
+- `main.py` — sandbox entrypoint; copies `PREDICTED.json` to `/output`.
+- `bot.py` — the live bot described above (standard library plus requests
+  when available).
